@@ -3,48 +3,246 @@ package main
 import (
 	"fmt"
 	"log"
+	"os"
 	"path/filepath"
+	"strings"
+	"time"
+
+	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/app"
+	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/widget"
 
 	"mc-launcher/pkg/auth"
 	"mc-launcher/pkg/launcher"
 )
 
 func main() {
-	username := "Dmitry"
-	versionID := "1.20.1" // Укажите нужную версию
+	myApp := app.NewWithID("com.jesss.minecraftlauncher")
+	myWindow := myApp.NewWindow("Go Minecraft Launcher")
+	myWindow.Resize(fyne.NewSize(480, 480))
+	myWindow.SetFixedSize(true)
 
+	cfg := launcher.LoadConfig()
+
+	// === Ник ===
+	usernameEntry := widget.NewEntry()
+	usernameEntry.SetPlaceHolder("Ник игрока")
+	usernameEntry.SetText(cfg.Username)
+	usernameEntry.OnChanged = func(text string) {
+		cfg.Username = strings.TrimSpace(text)
+		_ = cfg.Save()
+	}
+
+	// === Выбор версии ===
+	versionSelect := widget.NewSelect([]string{"Загрузка списка версий..."}, nil)
+	versionSelect.PlaceHolder = "Выберите версию"
+
+	var allVersions []launcher.VersionMeta
+	var latestRelease string
+	var updateVersionList func()
+
+	showSnapshotsCheck := widget.NewCheck("Показывать снапшоты", nil)
+	showSnapshotsCheck.SetChecked(cfg.ShowSnapshots)
+
+	showSnapshotsCheck.OnChanged = func(checked bool) {
+		cfg.ShowSnapshots = checked
+		_ = cfg.Save()
+		if updateVersionList != nil {
+			updateVersionList()
+		}
+	}
+
+	updateVersionList = func() {
+		var filtered []string
+		for _, v := range allVersions {
+			if showSnapshotsCheck.Checked {
+				filtered = append(filtered, v.ID)
+			} else if v.Type == "release" {
+				filtered = append(filtered, v.ID)
+			}
+		}
+
+		versionSelect.Options = filtered
+
+		current := versionSelect.Selected
+		found := false
+		for _, id := range filtered {
+			if id == current {
+				found = true
+				break
+			}
+		}
+
+		if !found {
+			// Пытаемся поставить последнюю выбранную версию
+			if cfg.LastVersion != "" {
+				for _, id := range filtered {
+					if id == cfg.LastVersion {
+						versionSelect.SetSelected(cfg.LastVersion)
+						found = true
+						break
+					}
+				}
+			}
+			if !found && latestRelease != "" {
+				versionSelect.SetSelected(latestRelease)
+			} else if !found && len(filtered) > 0 {
+				versionSelect.SetSelected(filtered[0])
+			}
+		}
+	}
+
+	statusLabel := widget.NewLabel("Готов к запуску")
+	statusLabel.Wrapping = fyne.TextWrapWord
+
+	progress := widget.NewProgressBarInfinite()
+	progress.Hide()
+
+	var playBtn *widget.Button
+
+	gameDir, _ := filepath.Abs("./.minecraft")
+
+	updatePlayButton := func() {
+		if playBtn == nil {
+			return
+		}
+		versionID := versionSelect.Selected
+		if versionID == "" || versionID == "Загрузка списка версий..." {
+			playBtn.SetText("Играть")
+			return
+		}
+
+		if isVersionInstalled(gameDir, versionID) {
+			playBtn.SetText("Играть")
+		} else {
+			playBtn.SetText("Установить")
+		}
+	}
+
+	versionSelect.OnChanged = func(string) {
+		updatePlayButton()
+	}
+
+	// === Загрузка списка версий ===
+	go func() {
+		manifest, err := launcher.GetVersionManifest()
+		if err != nil {
+			fyne.Do(func() {
+				statusLabel.SetText("Ошибка загрузки списка версий: " + err.Error())
+			})
+			return
+		}
+		time.Sleep(2500 * time.Millisecond)
+
+		fyne.Do(func() {
+			statusLabel.SetText("Игра запущена")
+			updatePlayButton()
+		})
+		latestRelease = manifest.Latest.Release
+
+		for _, v := range manifest.Versions {
+			if v.Type == "release" || v.Type == "snapshot" {
+				allVersions = append(allVersions, v)
+			}
+		}
+
+		fyne.Do(func() {
+			updateVersionList()
+			statusLabel.SetText("Список версий загружен")
+		})
+	}()
+
+	// === Кнопка "Играть" ===
+	playBtn = widget.NewButton("Играть", func() {
+		username := strings.TrimSpace(usernameEntry.Text)
+		versionID := versionSelect.Selected
+
+		if username == "" {
+			statusLabel.SetText("Введите ник игрока")
+			return
+		}
+		if versionID == "" || versionID == "Загрузка списка версий..." {
+			statusLabel.SetText("Выберите версию")
+			return
+		}
+
+		// Сохраняем настройки
+		cfg.Username = username
+		cfg.LastVersion = versionID
+		_ = cfg.Save()
+
+		playBtn.Disable()
+		progress.Show()
+		statusLabel.SetText("Запуск...")
+
+		go func() {
+			defer fyne.Do(func() {
+				playBtn.Enable()
+				progress.Hide()
+			})
+			// h
+			err := launchGame(username, versionID, func(text string) {
+				fyne.Do(func() {
+					statusLabel.SetText(text)
+				})
+			})
+
+			fyne.Do(func() {
+				if err != nil {
+					statusLabel.SetText("Ошибка: " + err.Error())
+					log.Println(err)
+				} else {
+					statusLabel.SetText("Игра запущена")
+				}
+			})
+		}()
+	})
+	playBtn.Importance = widget.HighImportance
+
+	// === Компоновка ===
+	form := container.NewVBox(
+		widget.NewLabel("Ник:"),
+		usernameEntry,
+		widget.NewLabel("Версия:"),
+		versionSelect,
+		showSnapshotsCheck,
+		playBtn,
+		progress,
+		statusLabel,
+	)
+
+	content := container.NewPadded(form)
+	myWindow.SetContent(content)
+	myWindow.ShowAndRun()
+}
+func launchGame(username, versionID string, setStatus func(string)) error {
 	absPath, _ := filepath.Abs("./.minecraft")
 	gameDir := absPath
 
-	fmt.Printf("=== Go Minecraft Launcher ===\n")
-	fmt.Printf("Игрок: %s\nВерсия: %s\nДиректория: %s\n\n", username, versionID, gameDir)
-
-	// 1. Авторизация
+	setStatus("[1/4] Авторизация...")
 	session := auth.GenerateOfflineSession(username)
-	fmt.Printf("[1/4] Авторизация успешна. UUID: %s\n", session.UUID)
 
-	// 2. Получение деталей версии
-	fmt.Println("[2/4] Загрузка спецификации версии...")
+	setStatus("[2/4] Загрузка спецификации версии...")
 	details, err := launcher.GetVersionDetails(versionID)
 	if err != nil {
-		log.Fatalf("Ошибка получения версии: %v", err)
+		return fmt.Errorf("получение версии: %w", err)
 	}
 
-	// 3. Формирование очереди скачивания
-	fmt.Println("[3/4] Проверка и скачивание файлов...")
-	var downloadTasks []launcher.DownloadTask
-	// Скачиваем assets (языки, звуки, текстуры и т.д.)
+	setStatus("[3/4] Проверка и скачивание файлов...")
+
 	if err := launcher.DownloadAssets(gameDir, details.AssetIndex); err != nil {
-		log.Fatalf("Ошибка при скачивании assets: %v", err)
+		return fmt.Errorf("assets: %w", err)
 	}
-	// Файл клиента (.jar)
+
+	var downloadTasks []launcher.DownloadTask
+
 	clientJarPath := filepath.Join(gameDir, "versions", versionID, versionID+".jar")
 	downloadTasks = append(downloadTasks, launcher.DownloadTask{
 		URL:  details.Downloads.Client.URL,
 		Path: clientJarPath,
 	})
 
-	// Библиотеки
 	for _, lib := range details.Libraries {
 		if lib.Downloads.Artifact != nil {
 			downloadTasks = append(downloadTasks, launcher.DownloadTask{
@@ -54,15 +252,12 @@ func main() {
 		}
 	}
 
-	// Запуск скачивания в 10 параллельных потоков
-	err = launcher.DownloadFiles(downloadTasks, 10)
-	if err != nil {
-		log.Fatalf("Ошибка при скачивании файлов: %v", err)
+	if err := launcher.DownloadFiles(downloadTasks, 12); err != nil {
+		return fmt.Errorf("скачивание: %w", err)
 	}
-	fmt.Println("    Все необходимые библиотеки скачаны!")
 
-	// 4. Запуск игры
-	fmt.Println("[4/4] Сборка аргументов и запуск Minecraft...")
+	setStatus("[4/4] Запуск Minecraft...")
+
 	opts := launcher.LaunchOptions{
 		GameDir: gameDir,
 		Version: versionID,
@@ -70,7 +265,12 @@ func main() {
 		Details: details,
 	}
 
-	if err := launcher.LaunchGame(opts); err != nil {
-		log.Fatalf("Ошибка во время работы игры: %v", err)
-	}
+	return launcher.LaunchGame(opts)
+}
+
+// === функция для умной кноки установить\играть
+func isVersionInstalled(gameDir, versionID string) bool {
+	jarPath := filepath.Join(gameDir, "versions", versionID, versionID+".jar")
+	_, err := os.Stat(jarPath)
+	return err == nil
 }

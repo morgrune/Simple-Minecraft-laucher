@@ -65,10 +65,16 @@ func LaunchGame(opts LaunchOptions) error {
 	fmt.Println("--> Запуск Java-процесса...")
 	cmd := exec.Command("java", args...)
 	cmd.Dir = opts.GameDir
-	cmd.Stdout = os.Stdout // Логи игры выводятся в консоль
+	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 
-	return cmd.Run()
+	// Запускаем процесс и не ждём его завершения
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("не удалось запустить Java: %w", err)
+	}
+
+	// Процесс успешно запущен — лаунчер может считать задачу выполненной
+	return nil
 }
 
 // функция для русского языка подефолту

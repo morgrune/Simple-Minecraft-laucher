@@ -98,3 +98,18 @@ func GetVersionDetails(versionID string) (*VersionDetails, error) {
 
 	return &details, nil
 }
+
+// GetVersionManifest загружает список всех версий
+func GetVersionManifest() (*VersionManifest, error) {
+	resp, err := http.Get(ManifestURL)
+	if err != nil {
+		return nil, fmt.Errorf("ошибка загрузки манифеста: %w", err)
+	}
+	defer resp.Body.Close()
+
+	var manifest VersionManifest
+	if err := json.NewDecoder(resp.Body).Decode(&manifest); err != nil {
+		return nil, err
+	}
+	return &manifest, nil
+}
