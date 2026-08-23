@@ -96,7 +96,7 @@ func main() {
 	statusLabel := widget.NewLabel("Готов к запуску")
 	statusLabel.Wrapping = fyne.TextWrapWord
 
-	progress := widget.NewProgressBarInfinite()
+	progress := widget.NewProgressBar()
 	progress.Hide()
 
 	var playBtn *widget.Button
@@ -186,6 +186,10 @@ func main() {
 				fyne.Do(func() {
 					statusLabel.SetText(text)
 				})
+			}, func(value float64) {
+				fyne.Do(func() {
+					progress.SetValue(value)
+				})
 			})
 			time.Sleep(5500 * time.Millisecond)
 			fyne.Do(func() {
@@ -216,7 +220,7 @@ func main() {
 	myWindow.SetContent(content)
 	myWindow.ShowAndRun()
 }
-func launchGame(username, versionID string, setStatus func(string)) error {
+func launchGame(username, versionID string, setStatus func(string), setProgress func(float64)) error {
 	absPath, _ := filepath.Abs("./.minecraft")
 	gameDir := absPath
 
@@ -235,14 +239,24 @@ func launchGame(username, versionID string, setStatus func(string)) error {
 	if javaMajor == 0 {
 		javaMajor = launcher.RequiredJavaMajor(versionID)
 	}
-	javaPath, err := launcher.EnsureJava(gameDir, javaMajor, setStatus)
+	setProgress(0)
+	javaPath, err := launcher.EnsureJavaWithProgress(gameDir, javaMajor, setStatus, func(completed, total int64) {
+		if total > 0 {
+			setProgress(float64(completed) / float64(total))
+		}
+	})
 	if err != nil {
 		return fmt.Errorf("Java %d: %w", javaMajor, err)
 	}
 
 	setStatus("[4/5] Проверка и скачивание файлов...")
+	setProgress(0)
 
-	if err := launcher.DownloadAssets(gameDir, details.AssetIndex); err != nil {
+	if err := launcher.DownloadAssetsWithProgress(gameDir, details.AssetIndex, func(completed, total int64) {
+		if total > 0 {
+			setProgress(float64(completed) / float64(total))
+		}
+	}); err != nil {
 		return fmt.Errorf("assets: %w", err)
 	}
 

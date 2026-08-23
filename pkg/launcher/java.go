@@ -4,7 +4,6 @@ import (
 	"archive/zip"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -42,6 +41,10 @@ func JavaPath(gameDir string, major int) string {
 
 // EnsureJava проверяет наличие нужной Java и скачивает её при необходимости
 func EnsureJava(gameDir string, major int, setStatus func(string)) (string, error) {
+	return EnsureJavaWithProgress(gameDir, major, setStatus, nil)
+}
+
+func EnsureJavaWithProgress(gameDir string, major int, setStatus func(string), progress DownloadProgress) (string, error) {
 	javaExe := JavaPath(gameDir, major)
 
 	// Уже есть
@@ -51,7 +54,7 @@ func EnsureJava(gameDir string, major int, setStatus func(string)) (string, erro
 
 	setStatus(fmt.Sprintf("Скачивание Java %d...", major))
 
-	if err := downloadAndExtractJava(gameDir, major, setStatus); err != nil {
+	if err := downloadAndExtractJava(gameDir, major, setStatus, progress); err != nil {
 		return "", err
 	}
 
@@ -63,7 +66,7 @@ func EnsureJava(gameDir string, major int, setStatus func(string)) (string, erro
 	return javaExe, nil
 }
 
-func downloadAndExtractJava(gameDir string, major int, setStatus func(string)) error {
+func downloadAndExtractJava(gameDir string, major int, setStatus func(string), progress DownloadProgress) error {
 	if runtime.GOOS != "windows" || runtime.GOARCH != "amd64" {
 		return fmt.Errorf("пока поддерживается только Windows x64")
 	}
@@ -84,7 +87,7 @@ func downloadAndExtractJava(gameDir string, major int, setStatus func(string)) e
 
 	// Скачиваем
 	setStatus(fmt.Sprintf("Загрузка Java %d (это может занять минуту)...", major))
-	if err := downloadFile(url, tempZip); err != nil {
+	if err := downloadFileWithProgress(url, tempZip, progress); err != nil {
 		return fmt.Errorf("ошибка скачивания Java: %w", err)
 	}
 	defer os.Remove(tempZip)
@@ -99,24 +102,7 @@ func downloadAndExtractJava(gameDir string, major int, setStatus func(string)) e
 }
 
 func downloadFile(url, dest string) error {
-	resp, err := http.Get(url)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("сервер вернул %s", resp.Status)
-	}
-
-	out, err := os.Create(dest)
-	if err != nil {
-		return err
-	}
-	defer out.Close()
-
-	_, err = io.Copy(out, resp.Body)
-	return err
+	return downloadFileWithProgress(url, dest, nil)
 }
 
 // unzipJava распаковывает zip и убирает лишнюю вложенную папку (jdk-xxx-jre → содержимое)

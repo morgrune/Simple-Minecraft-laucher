@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 type DownloadTask struct {
@@ -17,11 +18,18 @@ type DownloadTask struct {
 	Path string
 }
 
+type DownloadProgress func(completed, total int64)
+
 // DownloadFiles скачивает список файлов параллельно в N потоков (workers)
 func DownloadFiles(tasks []DownloadTask, maxConcurrent int) error {
+	return DownloadFilesWithProgress(tasks, maxConcurrent, nil)
+}
+
+func DownloadFilesWithProgress(tasks []DownloadTask, maxConcurrent int, progress DownloadProgress) error {
 	taskChan := make(chan DownloadTask, len(tasks))
 	errChan := make(chan error, len(tasks))
 	var wg sync.WaitGroup
+	var completed int64
 
 	for i := 0; i < maxConcurrent; i++ {
 		wg.Add(1)
@@ -30,6 +38,9 @@ func DownloadFiles(tasks []DownloadTask, maxConcurrent int) error {
 			for task := range taskChan {
 				if err := downloadSingleFile(task.URL, task.Path); err != nil {
 					errChan <- fmt.Errorf("ошибка скачивания %s: %w", task.URL, err)
+				} else if progress != nil {
+					current := atomic.AddInt64(&completed, 1)
+					progress(current, int64(len(tasks)))
 				}
 			}
 		}()
@@ -52,6 +63,10 @@ func DownloadFiles(tasks []DownloadTask, maxConcurrent int) error {
 }
 
 func downloadSingleFile(url, destPath string) error {
+	return downloadFileWithProgress(url, destPath, nil)
+}
+
+func downloadFileWithProgress(url, destPath string, progress DownloadProgress) error {
 	// Если файл уже существует, пропускаем (для полноценной проверки можно добавить SHA1)
 	if _, err := os.Stat(destPath); err == nil {
 		return nil
@@ -77,8 +92,28 @@ func downloadSingleFile(url, destPath string) error {
 	}
 	defer out.Close()
 
-	_, err = io.Copy(out, resp.Body)
+	if progress == nil || resp.ContentLength <= 0 {
+		_, err = io.Copy(out, resp.Body)
+		return err
+	}
+
+	reader := &progressReader{reader: resp.Body, total: resp.ContentLength, progress: progress}
+	_, err = io.Copy(out, reader)
 	return err
+}
+
+type progressReader struct {
+	reader   io.Reader
+	total    int64
+	read     int64
+	progress DownloadProgress
+}
+
+func (r *progressReader) Read(buffer []byte) (int, error) {
+	n, err := r.reader.Read(buffer)
+	r.read += int64(n)
+	r.progress(r.read, r.total)
+	return n, err
 }
 
 func DownloadNatives(gameDir, version string, libraries []Library) error {

@@ -21,6 +21,10 @@ type AssetObject struct {
 
 // DownloadAssets скачивает asset index + все недостающие объекты
 func DownloadAssets(gameDir string, assetIndexMeta AssetIndexMeta) error {
+	return DownloadAssetsWithProgress(gameDir, assetIndexMeta, nil)
+}
+
+func DownloadAssetsWithProgress(gameDir string, assetIndexMeta AssetIndexMeta, progress DownloadProgress) error {
 	indexesDir := filepath.Join(gameDir, "assets", "indexes")
 	objectsDir := filepath.Join(gameDir, "assets", "objects")
 
@@ -74,9 +78,11 @@ func DownloadAssets(gameDir string, assetIndexMeta AssetIndexMeta) error {
 
 	// 4. Скачиваем параллельно (8 потоков — можно увеличить)
 	if len(tasks) > 0 {
-		if err := DownloadFiles(tasks, 16); err != nil {
+		if err := DownloadFilesWithProgress(tasks, 16, progress); err != nil {
 			return err
 		}
+	} else if progress != nil {
+		progress(1, 1)
 	}
 
 	if index.MapToResources {
