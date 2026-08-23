@@ -11,11 +11,12 @@ import (
 )
 
 type LaunchOptions struct {
-	GameDir  string
-	Version  string
-	Session  *auth.Session
-	Details  *VersionDetails
-	JavaPath string
+	GameDir   string
+	Version   string
+	Session   *auth.Session
+	Details   *VersionDetails
+	JavaPath  string
+	DebugMode bool
 }
 
 func LaunchGame(opts LaunchOptions) error {
@@ -80,6 +81,7 @@ func LaunchGame(opts LaunchOptions) error {
 	cmd.Dir = opts.GameDir
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
+	configureLaunchCommand(cmd, opts.DebugMode)
 
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("не удалось запустить Java: %w", err)

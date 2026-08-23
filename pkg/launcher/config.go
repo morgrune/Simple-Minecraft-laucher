@@ -10,6 +10,7 @@ type Config struct {
 	Username      string `json:"username"`
 	ShowSnapshots bool   `json:"show_snapshots"`
 	LastVersion   string `json:"last_version"`
+	DebugMode     bool   `json:"debug_mode"`
 }
 
 func configPath() string {
@@ -23,6 +24,7 @@ func LoadConfig() *Config {
 		Username:      "Dmitry",
 		ShowSnapshots: false,
 		LastVersion:   "",
+		DebugMode:     false,
 	}
 
 	data, err := os.ReadFile(configPath())

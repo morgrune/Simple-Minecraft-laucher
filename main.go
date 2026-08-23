@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -35,12 +36,13 @@ func main() {
 	}
 
 	// === Выбор версии ===
-	versionSelect := widget.NewSelect([]string{"Загрузка списка версий..."}, nil)
+	versionSelect := newVersionDropdown([]string{"Загрузка списка версий..."})
 	versionSelect.PlaceHolder = "Выберите версию"
 
 	var allVersions []launcher.VersionMeta
 	var latestRelease string
 	var updateVersionList func()
+	gameDir, _ := filepath.Abs("./.minecraft")
 
 	showSnapshotsCheck := widget.NewCheck("Показывать снапшоты", nil)
 	showSnapshotsCheck.SetChecked(cfg.ShowSnapshots)
@@ -53,6 +55,13 @@ func main() {
 		}
 	}
 
+	debugModeCheck := widget.NewCheck("Режим отладки", nil)
+	debugModeCheck.SetChecked(cfg.DebugMode)
+	debugModeCheck.OnChanged = func(checked bool) {
+		cfg.DebugMode = checked
+		_ = cfg.Save()
+	}
+
 	updateVersionList = func() {
 		var filtered []string
 		for _, v := range allVersions {
@@ -63,7 +72,19 @@ func main() {
 			}
 		}
 
-		versionSelect.Options = filtered
+		sort.SliceStable(filtered, func(i, j int) bool {
+			return isVersionInstalled(gameDir, filtered[i]) && !isVersionInstalled(gameDir, filtered[j])
+		})
+		displayOptions := make([]string, len(filtered))
+		for i, versionID := range filtered {
+			displayOptions[i] = versionID
+			if isVersionInstalled(gameDir, versionID) {
+				displayOptions[i] += " (установлена)"
+			}
+		}
+
+		versionSelect.SetOptions(filtered)
+		versionSelect.SetDisplayOptions(displayOptions)
 
 		current := versionSelect.Selected
 		found := false
@@ -100,8 +121,6 @@ func main() {
 	progress.Hide()
 
 	var playBtn *widget.Button
-
-	gameDir, _ := filepath.Abs("./.minecraft")
 
 	updatePlayButton := func() {
 		if playBtn == nil {
@@ -182,7 +201,7 @@ func main() {
 				progress.Hide()
 			})
 			// h
-			err := launchGame(username, versionID, func(text string) {
+			err := launchGame(username, versionID, cfg.DebugMode, func(text string) {
 				fyne.Do(func() {
 					statusLabel.SetText(text)
 				})
@@ -211,6 +230,7 @@ func main() {
 		widget.NewLabel("Версия:"),
 		versionSelect,
 		showSnapshotsCheck,
+		debugModeCheck,
 		playBtn,
 		progress,
 		statusLabel,
@@ -220,7 +240,154 @@ func main() {
 	myWindow.SetContent(content)
 	myWindow.ShowAndRun()
 }
-func launchGame(username, versionID string, setStatus func(string), setProgress func(float64)) error {
+
+type versionDropdown struct {
+	widget.BaseWidget
+	button      *widget.Button
+	Options     []string
+	display     []string
+	Selected    string
+	PlaceHolder string
+	OnChanged   func(string)
+	popup       *widget.PopUp
+}
+
+func newVersionDropdown(options []string) *versionDropdown {
+	dropdown := &versionDropdown{Options: options, PlaceHolder: "Выберите версию"}
+	dropdown.button = widget.NewButton(dropdown.PlaceHolder, dropdown.showPopup)
+	dropdown.button.Alignment = widget.ButtonAlignLeading
+	dropdown.ExtendBaseWidget(dropdown)
+	return dropdown
+}
+
+func (d *versionDropdown) CreateRenderer() fyne.WidgetRenderer {
+	return widget.NewSimpleRenderer(d.button)
+}
+
+func (d *versionDropdown) SetOptions(options []string) {
+	d.Options = options
+	d.display = append([]string(nil), options...)
+	if d.Selected != "" {
+		found := false
+		for _, option := range options {
+			if option == d.Selected {
+				found = true
+				break
+			}
+		}
+		if !found {
+			d.Selected = ""
+		}
+	}
+	d.updateButton()
+}
+
+func (d *versionDropdown) SetDisplayOptions(options []string) {
+	if len(options) != len(d.Options) {
+		return
+	}
+	d.display = options
+}
+
+func (d *versionDropdown) SetSelected(text string) {
+	for _, option := range d.Options {
+		if option == text {
+			d.Selected = text
+			d.updateButton()
+			if d.OnChanged != nil {
+				d.OnChanged(text)
+			}
+			return
+		}
+	}
+}
+
+func (d *versionDropdown) updateButton() {
+	text := d.Selected
+	if text == "" {
+		text = d.PlaceHolder
+	}
+	d.button.SetText(text)
+}
+
+func (d *versionDropdown) showPopup() {
+	if len(d.Options) == 0 {
+		return
+	}
+
+	list := widget.NewList(
+		func() int { return len(d.Options) },
+		func() fyne.CanvasObject { return widget.NewLabel("") },
+		func(id widget.ListItemID, item fyne.CanvasObject) {
+			item.(*widget.Label).SetText(d.display[id])
+		},
+	)
+	list.OnSelected = func(id widget.ListItemID) {
+		if id >= 0 && id < len(d.Options) {
+			d.Selected = d.Options[id]
+			d.updateButton()
+			if d.OnChanged != nil {
+				d.OnChanged(d.Selected)
+			}
+		}
+		if d.popup != nil {
+			d.popup.Hide()
+			d.popup = nil
+		}
+	}
+	content := newFixedHeightList(list, d.Size().Width, 280)
+	canvas := fyne.CurrentApp().Driver().CanvasForObject(d)
+	if canvas == nil {
+		return
+	}
+
+	d.popup = widget.NewPopUp(content, canvas)
+	position := fyne.CurrentApp().Driver().AbsolutePositionForObject(d)
+	position.Y += d.Size().Height
+	d.popup.ShowAtPosition(position)
+	d.popup.Resize(fyne.NewSize(d.Size().Width, 280))
+}
+
+type fixedHeightList struct {
+	widget.BaseWidget
+	list   *widget.List
+	width  float32
+	height float32
+}
+
+func newFixedHeightList(list *widget.List, width, height float32) *fixedHeightList {
+	content := &fixedHeightList{list: list, width: width, height: height}
+	content.ExtendBaseWidget(content)
+	return content
+}
+
+func (c *fixedHeightList) CreateRenderer() fyne.WidgetRenderer {
+	return &fixedHeightListRenderer{content: c}
+}
+
+type fixedHeightListRenderer struct {
+	content *fixedHeightList
+}
+
+func (r *fixedHeightListRenderer) Objects() []fyne.CanvasObject {
+	return []fyne.CanvasObject{r.content.list}
+}
+
+func (r *fixedHeightListRenderer) Layout(size fyne.Size) {
+	r.content.list.Resize(size)
+}
+
+func (r *fixedHeightListRenderer) MinSize() fyne.Size {
+	return fyne.NewSize(r.content.width, r.content.height)
+}
+
+func (r *fixedHeightListRenderer) Refresh() {
+	r.content.list.Refresh()
+}
+
+func (r *fixedHeightListRenderer) Destroy() {}
+
+func launchGame(username, versionID string, debugMode bool, setStatus func(string), setProgress func(float64)) error {
 	absPath, _ := filepath.Abs("./.minecraft")
 	gameDir := absPath
 
@@ -288,11 +455,12 @@ func launchGame(username, versionID string, setStatus func(string), setProgress 
 	setStatus("[5/5] Запуск Minecraft...")
 
 	opts := launcher.LaunchOptions{
-		GameDir:  gameDir,
-		Version:  versionID,
-		Session:  session,
-		Details:  details,
-		JavaPath: javaPath, // ← передаём путь
+		GameDir:   gameDir,
+		Version:   versionID,
+		Session:   session,
+		Details:   details,
+		JavaPath:  javaPath, // ← передаём путь
+		DebugMode: debugMode,
 	}
 
 	return launcher.LaunchGame(opts)
