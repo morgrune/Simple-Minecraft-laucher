@@ -3,13 +3,15 @@ package launcher
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 )
 
 // AssetIndex — структура файла indexes/xxx.json
 type AssetIndex struct {
-	Objects map[string]AssetObject `json:"objects"`
+	Objects        map[string]AssetObject `json:"objects"`
+	MapToResources bool                   `json:"map_to_resources"`
 }
 
 type AssetObject struct {
@@ -77,6 +79,56 @@ func DownloadAssets(gameDir string, assetIndexMeta AssetIndexMeta) error {
 		}
 	}
 
+	if index.MapToResources {
+		if err := materializeVirtualAssets(gameDir, assetIndexMeta.ID, index.Objects); err != nil {
+			return fmt.Errorf("подготовка legacy assets: %w", err)
+		}
+	}
+
 	fmt.Println("    Assets скачаны!")
 	return nil
+}
+
+func materializeVirtualAssets(gameDir, indexID string, objects map[string]AssetObject) error {
+	virtualDir := filepath.Join(gameDir, "assets", "virtual", indexID)
+	for name, object := range objects {
+		if len(object.Hash) < 2 {
+			continue
+		}
+
+		source := filepath.Join(gameDir, "assets", "objects", object.Hash[:2], object.Hash)
+		target := filepath.Join(virtualDir, filepath.FromSlash(name))
+		if _, err := os.Stat(target); err == nil {
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
+			return err
+		}
+
+		if err := os.Link(source, target); err == nil {
+			continue
+		}
+
+		if err := copyFile(source, target); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func copyFile(source, target string) error {
+	in, err := os.Open(source)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+
+	out, err := os.Create(target)
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+
+	_, err = io.Copy(out, in)
+	return err
 }

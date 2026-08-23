@@ -1,11 +1,14 @@
 package launcher
 
 import (
+	"archive/zip"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"sync"
 )
 
@@ -76,4 +79,70 @@ func downloadSingleFile(url, destPath string) error {
 
 	_, err = io.Copy(out, resp.Body)
 	return err
+}
+
+func DownloadNatives(gameDir, version string, libraries []Library) error {
+	nativesDir := filepath.Join(gameDir, "versions", version, "natives")
+	if err := os.MkdirAll(nativesDir, 0755); err != nil {
+		return err
+	}
+
+	classifier := "natives-" + runtime.GOOS
+	if runtime.GOOS == "windows" {
+		classifier = "natives-windows"
+	}
+
+	for _, lib := range libraries {
+		native, ok := lib.Downloads.Classifiers[classifier]
+		if !ok || native == nil {
+			continue
+		}
+
+		nativePath := filepath.Join(gameDir, "libraries", native.Path)
+		if err := downloadSingleFile(native.URL, nativePath); err != nil {
+			return fmt.Errorf("нативная библиотека %s: %w", lib.Name, err)
+		}
+		if err := extractNativeJar(nativePath, nativesDir); err != nil {
+			return fmt.Errorf("распаковка нативной библиотеки %s: %w", lib.Name, err)
+		}
+	}
+
+	return nil
+}
+
+func extractNativeJar(jarPath, targetDir string) error {
+	r, err := zip.OpenReader(jarPath)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+
+	for _, file := range r.File {
+		if file.FileInfo().IsDir() || strings.HasPrefix(file.Name, "META-INF/") {
+			continue
+		}
+
+		name := filepath.Base(file.Name)
+		if name == "." || name == "" {
+			continue
+		}
+		path := filepath.Join(targetDir, name)
+		reader, err := file.Open()
+		if err != nil {
+			return err
+		}
+		out, err := os.Create(path)
+		if err != nil {
+			reader.Close()
+			return err
+		}
+		_, copyErr := io.Copy(out, reader)
+		out.Close()
+		reader.Close()
+		if copyErr != nil {
+			return copyErr
+		}
+	}
+
+	return nil
 }

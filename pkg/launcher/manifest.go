@@ -29,9 +29,14 @@ type VersionDetails struct {
 	ID                 string         `json:"id"`
 	MainClass          string         `json:"mainClass"`
 	MinecraftArguments string         `json:"minecraftArguments"`
+	JavaVersion        JavaVersion    `json:"javaVersion"`
 	Downloads          Downloads      `json:"downloads"`
 	Libraries          []Library      `json:"libraries"`
 	AssetIndex         AssetIndexMeta `json:"assetIndex"`
+}
+
+type JavaVersion struct {
+	MajorVersion int `json:"majorVersion"`
 }
 
 type Downloads struct {
@@ -51,7 +56,8 @@ type Library struct {
 }
 
 type LibDownloads struct {
-	Artifact *DownloadInfo `json:"artifact"`
+	Artifact    *DownloadInfo            `json:"artifact"`
+	Classifiers map[string]*DownloadInfo `json:"classifiers"`
 }
 
 type AssetIndexMeta struct {

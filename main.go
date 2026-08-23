@@ -21,7 +21,7 @@ func main() {
 	myApp := app.NewWithID("com.jesss.minecraftlauncher")
 	myWindow := myApp.NewWindow("Go Minecraft Launcher")
 	myWindow.Resize(fyne.NewSize(480, 480))
-	myWindow.SetFixedSize(true)
+	myWindow.SetFixedSize(false)
 
 	cfg := launcher.LoadConfig()
 
@@ -187,7 +187,7 @@ func main() {
 					statusLabel.SetText(text)
 				})
 			})
-
+			time.Sleep(5500 * time.Millisecond)
 			fyne.Do(func() {
 				if err != nil {
 					statusLabel.SetText("Ошибка: " + err.Error())
@@ -220,16 +220,27 @@ func launchGame(username, versionID string, setStatus func(string)) error {
 	absPath, _ := filepath.Abs("./.minecraft")
 	gameDir := absPath
 
-	setStatus("[1/4] Авторизация...")
+	setStatus("[1/5] Авторизация...")
 	session := auth.GenerateOfflineSession(username)
 
-	setStatus("[2/4] Загрузка спецификации версии...")
+	setStatus("[2/5] Загрузка спецификации версии...")
 	details, err := launcher.GetVersionDetails(versionID)
 	if err != nil {
 		return fmt.Errorf("получение версии: %w", err)
 	}
 
-	setStatus("[3/4] Проверка и скачивание файлов...")
+	// === Новое: обеспечиваем нужную Java ===
+	setStatus("[3/5] Проверка Java...")
+	javaMajor := details.JavaVersion.MajorVersion
+	if javaMajor == 0 {
+		javaMajor = launcher.RequiredJavaMajor(versionID)
+	}
+	javaPath, err := launcher.EnsureJava(gameDir, javaMajor, setStatus)
+	if err != nil {
+		return fmt.Errorf("Java %d: %w", javaMajor, err)
+	}
+
+	setStatus("[4/5] Проверка и скачивание файлов...")
 
 	if err := launcher.DownloadAssets(gameDir, details.AssetIndex); err != nil {
 		return fmt.Errorf("assets: %w", err)
@@ -256,13 +267,18 @@ func launchGame(username, versionID string, setStatus func(string)) error {
 		return fmt.Errorf("скачивание: %w", err)
 	}
 
-	setStatus("[4/4] Запуск Minecraft...")
+	if err := launcher.DownloadNatives(gameDir, versionID, details.Libraries); err != nil {
+		return fmt.Errorf("natives: %w", err)
+	}
+
+	setStatus("[5/5] Запуск Minecraft...")
 
 	opts := launcher.LaunchOptions{
-		GameDir: gameDir,
-		Version: versionID,
-		Session: session,
-		Details: details,
+		GameDir:  gameDir,
+		Version:  versionID,
+		Session:  session,
+		Details:  details,
+		JavaPath: javaPath, // ← передаём путь
 	}
 
 	return launcher.LaunchGame(opts)

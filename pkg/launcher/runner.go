@@ -11,10 +11,11 @@ import (
 )
 
 type LaunchOptions struct {
-	GameDir string
-	Version string
-	Session *auth.Session
-	Details *VersionDetails
+	GameDir  string
+	Version  string
+	Session  *auth.Session
+	Details  *VersionDetails
+	JavaPath string
 }
 
 func LaunchGame(opts LaunchOptions) error {
@@ -46,12 +47,7 @@ func LaunchGame(opts LaunchOptions) error {
 	classPath := strings.Join(classPathItems, cpDelimiter)
 
 	// 2. Аргументы запуска Minecraft
-	args := []string{
-		"-Xmx2G", // Выделяем 2 ГБ ОЗУ
-		"-Xms1G",
-		"-Djava.library.path=" + filepath.Join(opts.GameDir, "versions", opts.Version, "natives"),
-		"-cp", classPath,
-		opts.Details.MainClass,
+	gameArgs := []string{
 		"--username", opts.Session.Username,
 		"--version", opts.Version,
 		"--gameDir", opts.GameDir,
@@ -61,20 +57,55 @@ func LaunchGame(opts LaunchOptions) error {
 		"--accessToken", opts.Session.AccessToken,
 		"--userType", "mojang",
 	}
+	if opts.Details.MinecraftArguments != "" {
+		gameArgs = expandMinecraftArguments(opts.Details.MinecraftArguments, opts)
+	}
 
-	fmt.Println("--> Запуск Java-процесса...")
-	cmd := exec.Command("java", args...)
+	args := []string{
+		"-Xmx2G", // Выделяем 2 ГБ ОЗУ
+		"-Xms1G",
+		"-Djava.library.path=" + filepath.Join(opts.GameDir, "versions", opts.Version, "natives"),
+		"-cp", classPath,
+		opts.Details.MainClass,
+	}
+	args = append(args, gameArgs...)
+
+	javaBin := "java"
+	if opts.JavaPath != "" {
+		javaBin = opts.JavaPath
+	}
+
+	fmt.Println("--> Запуск Java-процесса:", javaBin)
+	cmd := exec.Command(javaBin, args...)
 	cmd.Dir = opts.GameDir
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 
-	// Запускаем процесс и не ждём его завершения
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("не удалось запустить Java: %w", err)
 	}
-
-	// Процесс успешно запущен — лаунчер может считать задачу выполненной
 	return nil
+
+}
+
+func expandMinecraftArguments(template string, opts LaunchOptions) []string {
+	values := map[string]string{
+		"${auth_player_name}": opts.Session.Username,
+		"${auth_session}":     opts.Session.AccessToken,
+		"${auth_uuid}":        opts.Session.UUID,
+		"${version_name}":     opts.Version,
+		"${game_directory}":   opts.GameDir,
+		"${game_assets}":      filepath.Join(opts.GameDir, "assets"),
+		"${user_type}":        "mojang",
+	}
+
+	arguments := strings.Fields(template)
+	for i, argument := range arguments {
+		if value, ok := values[argument]; ok {
+			arguments[i] = value
+		}
+	}
+	return arguments
 }
 
 // функция для русского языка подефолту
@@ -91,7 +122,7 @@ func ensureRussianLanguage(gameDir string) error {
 	found := false
 	for i, line := range lines {
 		if strings.HasPrefix(strings.TrimSpace(line), "lang:") {
-			lines[i] = "lang:ru_ru"
+			lines[i] = "lang:ru_RU"
 			found = true
 			break
 		}
@@ -102,7 +133,7 @@ func ensureRussianLanguage(gameDir string) error {
 		if content != "" && !strings.HasSuffix(content, "\n") {
 			content += "\n"
 		}
-		content += "lang:ru_ru\n"
+		content += "lang:ru_RU\n"
 	} else {
 		content = strings.Join(lines, "\n")
 	}
