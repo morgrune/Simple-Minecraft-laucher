@@ -1,6 +1,7 @@
 package main
 
 import (
+	_ "embed"
 	"fmt"
 	"log"
 	"os"
@@ -18,8 +19,12 @@ import (
 	"mc-launcher/pkg/launcher"
 )
 
+//go:embed mineIcon.png
+var appIcon []byte
+
 func main() {
 	myApp := app.NewWithID("com.jesss.minecraftlauncher")
+	myApp.SetIcon(fyne.NewStaticResource("mineIcon.png", appIcon))
 	myWindow := myApp.NewWindow("Go Minecraft Launcher")
 	myWindow.Resize(fyne.NewSize(480, 480))
 	myWindow.SetFixedSize(false)
