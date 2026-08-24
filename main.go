@@ -150,19 +150,13 @@ func main() {
 
 	// === Загрузка списка версий ===
 	go func() {
-		manifest, err := launcher.GetVersionManifest()
+		manifest, err := launcher.GetVersionManifest(gameDir)
 		if err != nil {
 			fyne.Do(func() {
-				statusLabel.SetText("Ошибка загрузки списка версий: " + err.Error())
+				statusLabel.SetText("Ошибка загрузки списка версий: ошибка соединения")
 			})
 			return
 		}
-		time.Sleep(2500 * time.Millisecond)
-
-		fyne.Do(func() {
-			statusLabel.SetText("Игра запущена")
-			updatePlayButton()
-		})
 		latestRelease = manifest.Latest.Release
 
 		for _, v := range manifest.Versions {
